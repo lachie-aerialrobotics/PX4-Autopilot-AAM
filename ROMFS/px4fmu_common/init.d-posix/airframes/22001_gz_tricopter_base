@@ -22,19 +22,19 @@ param set-default SIM_GZ_EC_FUNC4 104
 param set-default SIM_GZ_EC_FUNC5 105
 param set-default SIM_GZ_EC_FUNC6 106
 
-param set-default SIM_GZ_EC_MIN1 150
-param set-default SIM_GZ_EC_MIN2 150
-param set-default SIM_GZ_EC_MIN3 150
-param set-default SIM_GZ_EC_MIN4 150
-param set-default SIM_GZ_EC_MIN5 150
-param set-default SIM_GZ_EC_MIN6 150
+param set-default SIM_GZ_EC_MIN1 84
+param set-default SIM_GZ_EC_MIN2 84
+param set-default SIM_GZ_EC_MIN3 84
+param set-default SIM_GZ_EC_MIN4 84
+param set-default SIM_GZ_EC_MIN5 84
+param set-default SIM_GZ_EC_MIN6 84
 
-param set-default SIM_GZ_EC_MAX1 1000
-param set-default SIM_GZ_EC_MAX2 1000
-param set-default SIM_GZ_EC_MAX3 1000
-param set-default SIM_GZ_EC_MAX4 1000
-param set-default SIM_GZ_EC_MAX5 1000
-param set-default SIM_GZ_EC_MAX6 1000
+param set-default SIM_GZ_EC_MAX1 629
+param set-default SIM_GZ_EC_MAX2 629
+param set-default SIM_GZ_EC_MAX3 629
+param set-default SIM_GZ_EC_MAX4 629
+param set-default SIM_GZ_EC_MAX5 629
+param set-default SIM_GZ_EC_MAX6 629
 
 param set-default CA_AIRFRAME 0
 param set-default CA_ROTOR_COUNT 6
