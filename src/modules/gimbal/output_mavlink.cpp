@@ -157,7 +157,9 @@ void OutputMavlinkV2::update(const ControlData &control_data, bool new_setpoints
 		_last_gimbal_device_checked = now;
 
 	} else {
-		if (new_setpoints) {
+		// Nothing set yet (no input since startup): start from the input's current state,
+		// which is Neutral (MNT_NEU_PITCH) until an input becomes active.
+		if (new_setpoints || !PX4_ISFINITE(_q_setpoint[0])) {
 			//got new command
 			_set_angle_setpoints(control_data);
 

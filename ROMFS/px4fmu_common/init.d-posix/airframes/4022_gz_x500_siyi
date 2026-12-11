@@ -1,0 +1,14 @@
+#!/bin/sh
+#
+# @name Gazebo x500 SIYI (remora)
+#
+# @type Quadrotor
+#
+# x500 with a SIYI A8 mini-like gimbal camera and an Ainstein US-D1-like downward radar altimeter.
+# The gimbal is independent of PX4 (as on the real drone, where SBUS goes straight to the SIYI):
+# px4_mpc's siyi_sim stabilizes it and steers its pitch from RC aux1.
+#
+
+PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_siyi}
+
+. ${R}etc/init.d-posix/airframes/4001_gz_x500

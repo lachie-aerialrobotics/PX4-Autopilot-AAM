@@ -70,6 +70,7 @@ struct Parameters {
 	float mnt_off_pitch;
 	float mnt_off_roll;
 	float mnt_off_yaw;
+	float mnt_neu_pitch;
 	int32_t mav_sysid;
 	int32_t mav_compid;
 	float mnt_rate_pitch;
@@ -94,6 +95,7 @@ struct ParameterHandles {
 	param_t mnt_off_pitch;
 	param_t mnt_off_roll;
 	param_t mnt_off_yaw;
+	param_t mnt_neu_pitch;
 	param_t mav_sysid;
 	param_t mav_compid;
 	param_t mnt_rate_pitch;
