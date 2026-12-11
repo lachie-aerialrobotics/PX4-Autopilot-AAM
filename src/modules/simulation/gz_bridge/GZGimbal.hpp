@@ -10,6 +10,7 @@
 #include <uORB/topics/vehicle_command_ack.h>
 #include <uORB/topics/gimbal_controls.h>
 #include <uORB/topics/parameter_update.h>
+#include <uORB/topics/vehicle_attitude.h>
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/SubscriptionCallback.hpp>
@@ -41,6 +42,7 @@ private:
 
 	uORB::Subscription _gimbal_device_set_attitude_sub{ORB_ID(gimbal_device_set_attitude)};
 	uORB::Subscription _gimbal_controls_sub{ORB_ID(gimbal_controls)};
+	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::SubscriptionCallbackWorkItem _vehicle_command_sub{this, ORB_ID(vehicle_command)};
 
 	uORB::Publication<gimbal_device_attitude_status_s> _gimbal_device_attitude_status_pub{ORB_ID(gimbal_device_attitude_status)};
@@ -55,9 +57,15 @@ private:
 	float _pitch_stp = NAN;
 	float _yaw_stp = NAN;
 
+	// Current target attitude of the camera (rates integrated): roll and pitch relative to the
+	// horizon, yaw relative to the vehicle heading unless the setpoint has YAW_LOCK (then to north).
 	float _last_roll_stp = 0.0f;
 	float _last_pitch_stp = 0.0f;
 	float _last_yaw_stp = 0.0f;
+
+	// Vehicle attitude (FRD -> NED): the gimbal holds the target against it, like a stabilized gimbal.
+	matrix::Quatf _q_vehicle = matrix::Quatf(1.0f, 0.0f, 0.0f, 0.0f);
+	float _last_yaw_joint = 0.0f; // unwrapped: the yaw joint is continuous
 
 	float _roll_rate_stp = NAN;
 	float _pitch_rate_stp = NAN;
@@ -121,6 +129,9 @@ private:
 	void Run() override;
 	void stop();
 	void gimbalIMUCallback(const gz::msgs::IMU &IMU_data);
+	/// @brief Joint angles (yaw, roll, pitch) that put the camera at the target attitude, given the vehicle attitude.
+	void stabilizedJointAngles(float &yaw_joint, float &roll_joint, float &pitch_joint) const;
+	void publishJoint(gz::transport::Node::Publisher &publisher, float value);
 	void updateParameters();
 	/// @brief Poll for new gimbal setpoints either from mavlink gimbal v2 protocol (gimbal_device_set_attitude topic) or from RC inputs (gimbal_controls topic).
 	/// @return true if a new setpoint has been requested; false otherwise.
@@ -129,17 +140,6 @@ private:
 	void publishDeviceInfo();
 	/// @brief Broadcast gimbal device attitude status message.
 	void publishDeviceAttitude();
-	/// @brief Compute joint position setpoint taking into account both desired position and velocity. Then publish the command using the specified gazebo node.
-	/// @param publisher Gazebo node that will publish the setpoint
-	/// @param att_stp desired joint attitude [rad]
-	/// @param rate_stp desired joint attitude rate [rad/s]
-	/// @param last_stp last joint attitude setpoint [rad]
-	/// @param min_stp minimum joint attitude [rad]
-	/// @param max_stp maximum joint attitude [rad]
-	/// @param dt time interval since the last computation [s]
-	static void publishJointCommand(gz::transport::Node::Publisher &publisher, const float att_stp, const float rate_stp,
-					float &last_stp,
-					const float min_stp, const float max_stp, const float dt);
 	/// @brief Compute joint position setpoint taking into account both desired position and velocity.
 	/// @param att_stp desired joint attitude [rad]
 	/// @param rate_stp desired joint attitude rate [rad/s]

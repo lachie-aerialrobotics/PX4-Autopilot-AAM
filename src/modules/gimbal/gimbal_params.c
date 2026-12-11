@@ -219,6 +219,20 @@ PARAM_DEFINE_FLOAT(MNT_OFF_ROLL, 0.0f);
 PARAM_DEFINE_FLOAT(MNT_OFF_YAW, 0.0f);
 
 /**
+* Pitch of the neutral (default) gimbal attitude in degrees.
+*
+* The gimbal goes here at startup, before any other input, and whenever it is
+* commanded to its neutral (retract/center) attitude. Negative points down.
+*
+* @min -90.0
+* @max 90.0
+* @unit deg
+* @decimal 1
+* @group Mount
+*/
+PARAM_DEFINE_FLOAT(MNT_NEU_PITCH, 0.0f);
+
+/**
  * Angular pitch rate for manual input in degrees/second.
  *
  * Full stick input [-1..1] translats to [-pitch rate..pitch rate].

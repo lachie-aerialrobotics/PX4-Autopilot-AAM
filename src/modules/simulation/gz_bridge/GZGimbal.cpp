@@ -53,7 +53,8 @@ bool GZGimbal::init(const std::string &world_name, const std::string &model_name
 
 	updateParameters();
 
-	ScheduleOnInterval(200_ms); // @5Hz
+	// 50 Hz: the joint commands are recomputed from the vehicle attitude every cycle (stabilization)
+	ScheduleOnInterval(20_ms);
 
 	// Schedule on vehicle command messages
 	if (!_vehicle_command_sub.registerCallback()) {
@@ -73,13 +74,27 @@ void GZGimbal::Run()
 
 	updateParameters();
 
-	if (pollSetpoint()) {
-		//TODO handle device flags
-		publishJointCommand(_gimbal_roll_cmd_publisher, _roll_stp, _roll_rate_stp, _last_roll_stp, _roll_min, _roll_max, dt);
-		publishJointCommand(_gimbal_pitch_cmd_publisher, _pitch_stp, _pitch_rate_stp, _last_pitch_stp, _pitch_min, _pitch_max,
-				    dt);
-		publishJointCommand(_gimbal_yaw_cmd_publisher, _yaw_stp, _yaw_rate_stp, _last_yaw_stp, _yaw_min, _yaw_max, dt);
+	pollSetpoint();
+
+	vehicle_attitude_s vehicle_attitude;
+
+	if (_vehicle_attitude_sub.update(&vehicle_attitude)) {
+		_q_vehicle = matrix::Quatf(vehicle_attitude.q);
 	}
+
+	// Target camera attitude (rate setpoints integrated, limited like the joints)
+	_last_roll_stp = math::constrain(computeJointSetpoint(_roll_stp, _roll_rate_stp, _last_roll_stp, dt), _roll_min,
+					 _roll_max);
+	_last_pitch_stp = math::constrain(computeJointSetpoint(_pitch_stp, _pitch_rate_stp, _last_pitch_stp, dt), _pitch_min,
+					  _pitch_max);
+	_last_yaw_stp = computeJointSetpoint(_yaw_stp, _yaw_rate_stp, _last_yaw_stp, dt);
+
+	float yaw_joint, roll_joint, pitch_joint;
+	stabilizedJointAngles(yaw_joint, roll_joint, pitch_joint);
+	publishJoint(_gimbal_roll_cmd_publisher, math::constrain(roll_joint, _roll_min, _roll_max));
+	publishJoint(_gimbal_pitch_cmd_publisher, math::constrain(pitch_joint, _pitch_min, _pitch_max));
+	_last_yaw_joint += matrix::wrap_pi(yaw_joint - _last_yaw_joint);
+	publishJoint(_gimbal_yaw_cmd_publisher, _last_yaw_joint);
 
 	if (_mnt_mode_out == 2) {
 		// We have a Mavlink gimbal capable of sending messages
@@ -223,16 +238,25 @@ void GZGimbal::publishDeviceAttitude()
 	_gimbal_device_attitude_status_pub.publish(gimbal_att);
 }
 
-void GZGimbal::publishJointCommand(gz::transport::Node::Publisher &publisher, const float att_stp, const float rate_stp,
-				   float &last_stp, const float min_stp, const float max_stp, const float dt)
+void GZGimbal::stabilizedJointAngles(float &yaw_joint, float &roll_joint, float &pitch_joint) const
+{
+	const matrix::Eulerf vehicle_euler(_q_vehicle);
+	const bool yaw_lock = _gimbal_device_flags & gimbal_device_set_attitude_s::GIMBAL_DEVICE_FLAGS_YAW_LOCK;
+	const float yaw = yaw_lock ? _last_yaw_stp : vehicle_euler.psi() + _last_yaw_stp;
+
+	// Camera attitude in the vehicle frame
+	const matrix::Dcmf R(_q_vehicle.inversed() * matrix::Quatf(matrix::Eulerf(_last_roll_stp, _last_pitch_stp, yaw)));
+
+	// The joint chain is yaw (z) -> roll (x) -> pitch (y) in FRD: R = Rz(yaw) Rx(roll) Ry(pitch)
+	roll_joint = asinf(math::constrain(R(2, 1), -1.f, 1.f));
+	pitch_joint = atan2f(-R(2, 0), R(2, 2));
+	yaw_joint = atan2f(-R(0, 1), R(1, 1));
+}
+
+void GZGimbal::publishJoint(gz::transport::Node::Publisher &publisher, float value)
 {
 	gz::msgs::Double msg;
-
-	float new_stp = computeJointSetpoint(att_stp, rate_stp, last_stp, dt);
-	new_stp = math::constrain(new_stp, min_stp, max_stp);
-	last_stp = new_stp;
-	msg.set_data(new_stp);
-
+	msg.set_data(value);
 	publisher.Publish(msg);
 }
 
