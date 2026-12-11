@@ -282,7 +282,7 @@ void GstCameraSystem::gstThreadFunc()
 			encoder = gst_element_factory_make("x264enc", nullptr);
 			g_object_set(G_OBJECT(encoder),
 				     "bitrate", 4000,
-				     "speed-preset", 4,     // Higher quality preset (slower)
+				     "speed-preset", 1,     // ultrafast: keeps up with 30 fps next to the sim
 				     "tune", 4,             // 'zerolatency' tune option
 				     "key-int-max", 30,     // Keyframe every 30 frames (1s at 30 fps)
 				     "threads", 4,          // Use multiple threads
@@ -295,7 +295,7 @@ void GstCameraSystem::gstThreadFunc()
 		encoder = gst_element_factory_make("x264enc", nullptr);
 		g_object_set(G_OBJECT(encoder),
 			     "bitrate", 4000,
-			     "speed-preset", 4,       // Higher quality preset (slower)
+			     "speed-preset", 1,       // ultrafast: keeps up with 30 fps next to the sim
 			     "tune", 4,               // 'zerolatency' tune option
 			     "key-int-max", 30,       // Keyframe every 30 frames (1s at 30 fps)
 			     "threads", 4,            // Use multiple threads
@@ -356,6 +356,10 @@ void GstCameraSystem::gstThreadFunc()
 		     "min-latency", 0,
 		     "max-latency", 0,
 		     "emit-signals", TRUE,
+		     // Bounded input queue: keep at most 2 frames and drop the oldest when the encoder
+		     // falls behind (unbounded, it grew by every unencoded frame: ~80 MB/s at 720p).
+		     "max-buffers", (guint64)2,
+		     "leaky-type", 2,  // GST_APP_LEAKY_TYPE_DOWNSTREAM: drop old buffers
 		     NULL);
 
 	gst_caps_unref(sourceCaps);
