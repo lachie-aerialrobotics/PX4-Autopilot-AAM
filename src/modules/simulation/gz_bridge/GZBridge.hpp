@@ -67,6 +67,9 @@
 #include <uORB/topics/vehicle_local_position.h>
 #include <uORB/topics/vehicle_odometry.h>
 
+#include <deque>
+#include <mutex>
+
 #include <gz/math.hh>
 #include <gz/msgs.hh>
 #include <gz/transport.hh>
@@ -122,7 +125,7 @@ private:
 
 	static void rotateQuaternion(gz::math::Quaterniond &q_FRD_to_NED, const gz::math::Quaterniond q_FLU_to_ENU);
 
-	void addGpsNoise(double &latitude, double &longitude, double &altitude,
+	void addGpsNoise(float dt, double &latitude, double &longitude, double &altitude,
 			 float &vel_north, float &vel_east, float &vel_down);
 
 	uORB::SubscriptionInterval                    _parameter_update_sub{ORB_ID(parameter_update), 1_s};
@@ -165,21 +168,23 @@ private:
 	bool _realtime_clock_set{false};
 	gz::transport::Node _node;
 
-	// GPS noise model
-	float _gps_pos_noise_n = 0.0f;
-	float _gps_pos_noise_e = 0.0f;
-	float _gps_pos_noise_d = 0.0f;
-	float _gps_vel_noise_n = 0.0f;
-	float _gps_vel_noise_e = 0.0f;
-	float _gps_vel_noise_d = 0.0f;
-	const float _pos_noise_amplitude = 0.8f;    // Position noise amplitude [m]
-	const float _pos_random_walk = 0.01f;       // Position random walk coefficient
-	const float _pos_markov_time = 0.95f;       // Position Markov process coefficient
-	const float _vel_noise_amplitude = 0.05f;   // Velocity noise amplitude [m/s]
-	const float _vel_noise_density = 0.2f;      // Velocity noise process density
-	const float _vel_markov_time = 0.85f;       // Velocity Markov process coefficient
+	// GPS model (SIM_GPS_* params): rate limit, Gauss-Markov wander + white noise, output delay
+	void publishDelayedGps(hrt_abstime now);
+
+	std::mutex _gps_mutex;                       // navsat and IMU callbacks run on different threads
+	std::deque<sensor_gps_s> _gps_queue;         // samples waiting out SIM_GPS_DELAY (timestamp = release time)
+	hrt_abstime _gps_last_sample{0};
+	matrix::Vector3f _gps_wander{};              // NED position wander [m]
+	bool _gps_wander_init{false};
 
 	DEFINE_PARAMETERS(
-		(ParamInt<px4::params::SIM_GPS_USED>) _sim_gps_used
+		(ParamInt<px4::params::SIM_GPS_USED>) _sim_gps_used,
+		(ParamFloat<px4::params::SIM_GPS_RATE>) _sim_gps_rate,
+		(ParamFloat<px4::params::SIM_GPS_DELAY>) _sim_gps_delay,
+		(ParamFloat<px4::params::SIM_GPS_H_SD>) _sim_gps_h_sd,
+		(ParamFloat<px4::params::SIM_GPS_V_SD>) _sim_gps_v_sd,
+		(ParamFloat<px4::params::SIM_GPS_TAU>) _sim_gps_tau,
+		(ParamFloat<px4::params::SIM_GPS_WN>) _sim_gps_wn,
+		(ParamFloat<px4::params::SIM_GPS_VEL_SD>) _sim_gps_vel_sd
 	)
 };

@@ -299,6 +299,8 @@ void GZBridge::imuCallback(const gz::msgs::IMU &msg)
 {
 	const uint64_t timestamp = hrt_absolute_time();
 
+	publishDelayedGps(timestamp);
+
 	// FLU -> FRD
 	static const auto q_FLU_to_FRD = gz::math::Quaterniond(0, 1, 0, 0);
 
@@ -526,37 +528,52 @@ static float generate_wgn()
 	return X;
 }
 
-void GZBridge::addGpsNoise(double &latitude, double &longitude, double &altitude,
+void GZBridge::addGpsNoise(float dt, double &latitude, double &longitude, double &altitude,
 			   float &vel_north, float &vel_east, float &vel_down)
 {
-	_gps_pos_noise_n = _pos_markov_time * _gps_pos_noise_n +
-			   _pos_random_walk * generate_wgn() * _pos_noise_amplitude -
-			   0.02f * _gps_pos_noise_n;
+	// Position: first-order Gauss-Markov wander (std SIM_GPS_H_SD / SIM_GPS_V_SD per axis, correlation
+	// time SIM_GPS_TAU), the slow drift of an uncorrected (non-RTK) receiver, plus small white noise.
+	const float h_sd = fmaxf(_sim_gps_h_sd.get(), 0.f);
+	const float v_sd = fmaxf(_sim_gps_v_sd.get(), 0.f);
+	const matrix::Vector3f sd{h_sd, h_sd, v_sd};
 
-	_gps_pos_noise_e = _pos_markov_time * _gps_pos_noise_e +
-			   _pos_random_walk * generate_wgn() * _pos_noise_amplitude -
-			   0.02f * _gps_pos_noise_e;
+	if (!_gps_wander_init) {
+		// start from the stationary distribution
+		_gps_wander = matrix::Vector3f{generate_wgn(), generate_wgn(), generate_wgn()}.emult(sd);
+		_gps_wander_init = true;
 
-	_gps_pos_noise_d = _pos_markov_time * _gps_pos_noise_d +
-			   _pos_random_walk * generate_wgn() * _pos_noise_amplitude * 1.5f -
-			   0.02f * _gps_pos_noise_d;
+	} else {
+		const float a = expf(-dt / fmaxf(_sim_gps_tau.get(), 1.f));
+		const float b = sqrtf(1.f - a * a);
+		_gps_wander = _gps_wander * a + matrix::Vector3f{generate_wgn(), generate_wgn(), generate_wgn()}.emult(sd) * b;
+	}
 
-	latitude += math::degrees((double)_gps_pos_noise_n / CONSTANTS_RADIUS_OF_EARTH);
-	longitude += math::degrees((double)_gps_pos_noise_e / CONSTANTS_RADIUS_OF_EARTH);
-	altitude += (double)_gps_pos_noise_d;
+	const float wn = fmaxf(_sim_gps_wn.get(), 0.f);
+	const float noise_n = _gps_wander(0) + wn * generate_wgn();
+	const float noise_e = _gps_wander(1) + wn * generate_wgn();
+	const float noise_d = _gps_wander(2) + 1.5f * wn * generate_wgn();
 
-	_gps_vel_noise_n = _vel_markov_time * _gps_vel_noise_n +
-			   _vel_noise_density * generate_wgn() * _vel_noise_amplitude;
+	latitude += math::degrees((double)noise_n / CONSTANTS_RADIUS_OF_EARTH);
+	longitude += math::degrees((double)noise_e / CONSTANTS_RADIUS_OF_EARTH) / cos(math::radians(latitude));
+	altitude -= (double)noise_d;
 
-	_gps_vel_noise_e = _vel_markov_time * _gps_vel_noise_e +
-			   _vel_noise_density * generate_wgn() * _vel_noise_amplitude;
+	// Velocity (Doppler): white noise
+	const float vel_sd = fmaxf(_sim_gps_vel_sd.get(), 0.f);
+	vel_north += vel_sd * generate_wgn();
+	vel_east += vel_sd * generate_wgn();
+	vel_down += 1.5f * vel_sd * generate_wgn();
+}
 
-	_gps_vel_noise_d = _vel_markov_time * _gps_vel_noise_d +
-			   _vel_noise_density * generate_wgn() * _vel_noise_amplitude * 1.2f;
+void GZBridge::publishDelayedGps(hrt_abstime now)
+{
+	const std::lock_guard<std::mutex> lock(_gps_mutex);
 
-	vel_north += _gps_vel_noise_n;
-	vel_east += _gps_vel_noise_e;
-	vel_down += _gps_vel_noise_d;
+	while (!_gps_queue.empty() && _gps_queue.front().timestamp <= now) {
+		sensor_gps_s gps = _gps_queue.front();
+		_gps_queue.pop_front();
+		gps.timestamp = now; // EKF2 takes the publish time minus EKF2_GPS_DELAY as the sample time
+		_sensor_gps_pub.publish(gps);
+	}
 }
 
 void GZBridge::navSatCallback(const gz::msgs::NavSat &msg)
@@ -587,8 +604,19 @@ void GZBridge::navSatCallback(const gz::msgs::NavSat &msg)
 	gps_truth.alt = altitude;
 	_gpos_ground_truth_pub.publish(gps_truth);
 
-	// Apply noise model (based on ublox F9P)
-	addGpsNoise(latitude, longitude, altitude, vel_north, vel_east, vel_down);
+	// Receiver output rate (gz navsat runs at the sdf update_rate, 30 Hz on most models)
+	const float rate = math::constrain(_sim_gps_rate.get(), 1.f, 100.f);
+
+	if (_gps_last_sample != 0 && timestamp - _gps_last_sample < (hrt_abstime)(1e6f / rate) - 5_ms) {
+		publishDelayedGps(timestamp);
+		return;
+	}
+
+	const float dt = _gps_last_sample != 0 ? (timestamp - _gps_last_sample) * 1e-6f : 0.f;
+	_gps_last_sample = timestamp;
+
+	// Apply noise model
+	addGpsNoise(dt, latitude, longitude, altitude, vel_north, vel_east, vel_down);
 
 	// Device ID
 	device::Device::DeviceId id{};
@@ -602,10 +630,11 @@ void GZBridge::navSatCallback(const gz::msgs::NavSat &msg)
 	if (_sim_gps_used.get() >= 4) {
 		// fix
 		sensor_gps.fix_type = 3; // 3D fix
-		sensor_gps.s_variance_m_s = 0.4f;
 		sensor_gps.c_variance_rad = 0.1f;
-		sensor_gps.eph = 0.9f;
-		sensor_gps.epv = 1.78f;
+		// accuracies as a receiver would report them for the configured noise
+		sensor_gps.s_variance_m_s = fmaxf(3.f * _sim_gps_vel_sd.get(), 0.1f);
+		sensor_gps.eph = fmaxf(1.5f * _sim_gps_h_sd.get(), 0.3f);
+		sensor_gps.epv = fmaxf(1.5f * _sim_gps_v_sd.get(), 0.3f);
 		sensor_gps.hdop = 0.7f;
 		sensor_gps.vdop = 1.1f;
 
@@ -645,7 +674,17 @@ void GZBridge::navSatCallback(const gz::msgs::NavSat &msg)
 	sensor_gps.vel_ned_valid = true;
 	sensor_gps.satellites_used = _sim_gps_used.get();
 
-	_sensor_gps_pub.publish(sensor_gps);
+	// hold back by SIM_GPS_DELAY: queued with the release time in .timestamp
+	sensor_gps.timestamp = timestamp + (hrt_abstime)(fmaxf(_sim_gps_delay.get(), 0.f) * 1e3f);
+
+	{
+		const std::lock_guard<std::mutex> lock(_gps_mutex);
+		_gps_queue.push_back(sensor_gps);
+
+		while (_gps_queue.size() > 100) { _gps_queue.pop_front(); }
+	}
+
+	publishDelayedGps(timestamp);
 }
 
 void GZBridge::laserScantoLidarSensorCallback(const gz::msgs::LaserScan &msg)
